@@ -61,7 +61,7 @@ variable "endpoint_public_access_cidrs" {
 }
 
 variable "admin_principal_arns" {
-  description = "Extra IAM users/roles with cluster-admin (the creator is admin automatically)"
+  description = "Extra IAM users/roles with cluster-admin (the creator - the Terraform CI role - is admin automatically). In CI set via GitHub variable EKS_ADMIN_ARNS, e.g. [\"arn:aws:iam::123456789012:user/maxim\"]"
   type        = list(string)
   default     = []
 }
@@ -109,9 +109,9 @@ variable "github_branch" {
 }
 
 variable "create_github_oidc_provider" {
-  description = "Set false if the GitHub OIDC provider already exists in this AWS account"
+  description = "The GitHub OIDC provider is created by terraform/bootstrap, so here it is only looked up"
   type        = bool
-  default     = true
+  default     = false
 }
 
 variable "app_namespace" {

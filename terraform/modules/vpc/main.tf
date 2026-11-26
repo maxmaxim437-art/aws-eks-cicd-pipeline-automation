@@ -34,8 +34,8 @@ resource "aws_subnet" "public" {
   cidr_block        = var.public_subnet_cidrs[count.index]
   availability_zone = var.azs[count.index]
 
-  # Nodes in the public node group need a public IP to reach the internet
-  map_public_ip_on_launch = true
+  # No servers run here (only the ALB and NAT, which get their own IPs)
+  map_public_ip_on_launch = false
 
   tags = {
     Name                                        = "${var.name}-public-${var.azs[count.index]}"

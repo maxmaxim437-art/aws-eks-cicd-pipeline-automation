@@ -35,7 +35,7 @@ VPC 10.0.0.0/22              │
 
 ```
 terraform/
-├── bootstrap/      # S3 bucket for the remote state (run once)
+├── bootstrap/      # State bucket + GitHub OIDC provider + Terraform CI roles (run once)
 ├── modules/
 │   ├── vpc/        # VPC, subnets, IGW, NAT, routes, S3 endpoint
 │   ├── eks/        # EKS cluster, node group, add-ons, IAM, KMS
@@ -61,7 +61,7 @@ Adding a `prod` environment means a new folder with different values, not new co
 | **Node group** | One managed node group in the **private** subnets, `t3.medium`, 1–3 nodes |
 | **ECR** | Immutable tags, scan on push, lifecycle policy (keep last 10) |
 | **IAM** | Cluster role, node role, AWS Load Balancer Controller role (Pod Identity) |
-| **GitHub OIDC** | OIDC provider + role for GitHub Actions, trusted only for `maxmaxim437-art/aws-eks-cicd-pipeline-automation` on `main`; ECR push to one repo, `eks:DescribeCluster`, Kubernetes admin **only in namespace `maxim-app`** |
+| **GitHub OIDC** | OIDC provider + role for GitHub Actions, trusted only for `maxmaxim437-art/aws-eks-cicd-pipeline-automation` on `main`; ECR push to one repo, `eks:DescribeCluster`, Kubernetes admin **only in namespace `maxim-app`** (+ RBAC group `github-app-deployers` for ServiceMonitor/PrometheusRule) |
 
 ## Design decisions
 
@@ -86,49 +86,74 @@ Adding a `prod` environment means a new folder with different values, not new co
 
 ## Deploy
 
-### 1. Bootstrap the remote state (once)
+There are two ways to deploy. **The recommended way is through GitHub Actions** (Bonus 1);
+the local way is useful for learning and debugging.
+
+### 1. Bootstrap (once, from your computer)
 ```bash
 cd terraform/bootstrap
 terraform init
 terraform apply
-terraform output -raw backend_config
+terraform output github_repository_variables
 ```
+Creates the state bucket, the GitHub OIDC provider and the two Terraform CI roles
+(`terraform-plan` read-only, `terraform-apply` admin).
 
-### 2. Configure the backend
-Paste the printed block into `terraform/envs/dev/backend.tf`
-(or replace `<ACCOUNT_ID>` in the bucket name).
+### 2a. Deploy with GitHub Actions (recommended)
+1. In GitHub: **Settings → Environments → New environment → `dev`** → add yourself as a **Required reviewer**.
+2. **Settings → Secrets and variables → Actions → Variables** – add the values printed above:
+   `AWS_REGION`, `TF_STATE_BUCKET`, `TF_PLAN_ROLE_ARN`, `TF_APPLY_ROLE_ARN`.
+   Optional: `EKS_ADMIN_ARNS` = `["arn:aws:iam::<account>:user/<you>"]` to get `kubectl` access.
+3. **Actions → Infra - Terraform → Run workflow → `apply`**, then approve the job.
+   The workflow runs `plan`, waits for approval, runs `apply` and installs the platform
+   add-ons (`scripts/install-platform.sh`).
 
-### 3. Deploy the infrastructure
+From now on every infrastructure change goes through a pull request:
+the plan is posted as a PR comment, and after merge it is applied after approval.
+
+### 2b. Deploy locally (alternative)
 ```bash
 cd terraform/envs/dev
-terraform init
+terraform init -backend-config="bucket=<TF_STATE_BUCKET>"
 terraform plan -out=tfplan
 terraform apply tfplan
+../../../scripts/install-platform.sh
 ```
 Takes about 15 minutes (the EKS control plane is the slow part).
 
-### 4. Connect kubectl
+### 3. Connect kubectl
 ```bash
-$(terraform output -raw configure_kubectl)
+$(terraform -chdir=terraform/envs/dev output -raw configure_kubectl)
 kubectl get nodes
 ```
 
-### 5. Useful outputs
+### 4. Connect the app workflow
 ```bash
-terraform output
-terraform output -raw ecr_repository_url
+terraform -chdir=terraform/envs/dev output github_repository_variables
 ```
+Add `AWS_ROLE_ARN`, `ECR_REPOSITORY`, `EKS_CLUSTER_NAME` as GitHub variables
+(`AWS_REGION` already exists). None of them is secret – there are **no AWS keys** in GitHub.
 
-### 6. Connect GitHub Actions
-```bash
-terraform output github_repository_variables
-```
-Add each key/value in GitHub: **Settings → Secrets and variables → Actions → Variables**
-(`AWS_REGION`, `AWS_ROLE_ARN`, `ECR_REPOSITORY`, `EKS_CLUSTER_NAME`).
-None of them is secret – there are **no AWS keys** in GitHub.
+## Terraform CI/CD (Bonus 1)
 
-If the GitHub OIDC provider already exists in the account, apply with
-`-var="create_github_oidc_provider=false"`.
+Workflow: `.github/workflows/terraform.yml`
+
+| Event | Jobs |
+|---|---|
+| Pull request | `fmt` → `validate` → `tflint` → `checkov` → `plan` → plan posted as PR comment |
+| Push to `main` | checks → `plan` → **manual approval** → `apply` (the exact reviewed plan file) → platform add-ons |
+| Manual run | `plan` / `apply` / `destroy` (`destroy` needs approval **and** typing `destroy`) |
+
+| Role | Trusted for (OIDC `sub`) | Permissions |
+|---|---|---|
+| `terraform-plan` | `pull_request`, `ref:refs/heads/main` | `ReadOnlyAccess` + state bucket |
+| `terraform-apply` | `environment:dev` only | `AdministratorAccess` |
+
+A pull request – even a malicious one – only ever gets read-only credentials.
+Admin credentials exist only inside a job that a human approved.
+
+Security scan: `checkov` runs with **hard fail**. Accepted trade-offs (mostly cost) are
+listed with a reason in `terraform/.checkov.yaml`.
 
 ## Customizing
 

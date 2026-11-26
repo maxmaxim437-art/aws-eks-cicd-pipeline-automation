@@ -1,0 +1,48 @@
+{{- /* Alert rules for the app (Bonus 2). Needs the Prometheus Operator CRDs. */ -}}
+{{- if and .Values.alerts.enabled (.Capabilities.APIVersions.Has "monitoring.coreos.com/v1") }}
+{{- $ns := .Release.Namespace }}
+{{- $svc := include "app.fullname" . }}
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ include "app.fullname" . }}
+  labels:
+    {{- include "app.labels" . | nindent 4 }}
+    {{- with .Values.serviceMonitor.labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  groups:
+    - name: {{ include "app.fullname" . }}.rules
+      rules:
+        - alert: AppDown
+          expr: (sum(up{namespace="{{ $ns }}", service="{{ $svc }}"}) or vector(0)) == 0
+          for: {{ .Values.alerts.appDownFor }}
+          labels:
+            severity: critical
+          annotations:
+            summary: "{{ $svc }} is down"
+            description: "Prometheus cannot scrape any pod of {{ $svc }} in namespace {{ $ns }}."
+        - alert: HighErrorRate
+          expr: |
+            (sum(rate(flask_http_request_total{namespace="{{ $ns }}", status=~"5.."}[5m])) or vector(0))
+              / clamp_min(sum(rate(flask_http_request_total{namespace="{{ $ns }}"}[5m])), 1e-9)
+              > {{ .Values.alerts.errorRateThreshold }}
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "High 5xx error rate on {{ $svc }}"
+            description: "More than {{ mulf .Values.alerts.errorRateThreshold 100 }}% of the requests failed with 5xx for 5 minutes."
+        - alert: HighLatency
+          expr: |
+            histogram_quantile(0.95,
+              sum by (le) (rate(flask_http_request_duration_seconds_bucket{namespace="{{ $ns }}"}[5m]))
+            ) > {{ .Values.alerts.latencyP95Seconds }}
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "High p95 latency on {{ $svc }}"
+            description: "p95 response time is above {{ .Values.alerts.latencyP95Seconds }}s for 5 minutes."
+{{- end }}

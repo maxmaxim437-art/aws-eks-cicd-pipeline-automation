@@ -15,3 +15,30 @@ variable "noncurrent_version_days" {
   type        = number
   default     = 90
 }
+
+# ------------------------------------------------------------
+# GitHub Actions (Bonus 1 - Terraform CI/CD)
+# ------------------------------------------------------------
+variable "github_repository" {
+  description = "GitHub repository (owner/repo) that runs the Terraform workflow"
+  type        = string
+  default     = "maxmaxim437-art/aws-eks-cicd-pipeline-automation"
+}
+
+variable "github_branch" {
+  description = "Branch whose pushes may run terraform plan"
+  type        = string
+  default     = "main"
+}
+
+variable "github_environment" {
+  description = "GitHub Environment (with required reviewers) that may run terraform apply/destroy"
+  type        = string
+  default     = "dev"
+}
+
+variable "state_key_prefix" {
+  description = "Prefix (folder) of the state files inside the bucket"
+  type        = string
+  default     = "dev/"
+}

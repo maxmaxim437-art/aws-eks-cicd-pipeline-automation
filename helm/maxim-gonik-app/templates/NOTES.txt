@@ -18,3 +18,12 @@ Ingress is disabled. Test locally:
 Check the pods:
 
   kubectl get pods -n {{ .Release.Namespace }} -l app.kubernetes.io/instance={{ .Release.Name }}
+
+{{- if .Values.grafanaDashboard.enabled }}
+
+Monitoring (Bonus 2) - Grafana dashboard "Maxim Gonik App - RED dashboard":
+
+  kubectl port-forward -n monitoring svc/kube-prometheus-stack-grafana 3000:80
+  open http://localhost:3000   (user: admin)
+  kubectl get secret -n monitoring kube-prometheus-stack-grafana -o jsonpath='{.data.admin-password}' | base64 -d
+{{- end }}

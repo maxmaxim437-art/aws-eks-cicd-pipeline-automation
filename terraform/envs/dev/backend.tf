@@ -1,9 +1,11 @@
 # Remote state in the bucket created by terraform/bootstrap.
-# Replace <ACCOUNT_ID> with your AWS account ID
-# (or paste the block printed by: terraform -chdir=../../bootstrap output -raw backend_config)
+# Partial configuration: the bucket name is passed at init time, so no account ID
+# is hard-coded in Git.
+#
+#   Local:  terraform init -backend-config="bucket=<TF_STATE_BUCKET>"
+#   CI:     the workflow passes vars.TF_STATE_BUCKET
 terraform {
   backend "s3" {
-    bucket       = "maxim-gonik-tfstate-<ACCOUNT_ID>"
     key          = "dev/terraform.tfstate"
     region       = "us-east-1"
     encrypt      = true

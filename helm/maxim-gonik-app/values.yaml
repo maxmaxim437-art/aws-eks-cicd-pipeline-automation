@@ -146,12 +146,28 @@ podDisruptionBudget:
   minAvailable: 1
 
 # ------------------------------------------------------------
-# Prometheus scraping of /metrics (enabled in the monitoring bonus)
+# Monitoring (Bonus 2) - needs kube-prometheus-stack in the cluster.
+# ServiceMonitor and PrometheusRule are skipped automatically if its CRDs are missing.
 # ------------------------------------------------------------
+
+# Prometheus scrapes /metrics
 serviceMonitor:
-  enabled: false
+  enabled: true
   path: /metrics
   interval: 30s
   # kube-prometheus-stack selects ServiceMonitors by this label
   labels:
     release: kube-prometheus-stack
+
+# Alert rules (PrometheusRule)
+alerts:
+  enabled: true
+  appDownFor: 2m
+  errorRateThreshold: 0.05 # 5% of requests are 5xx
+  latencyP95Seconds: 0.5
+
+# Grafana dashboard as code (dashboards/flask-app.json, loaded by the Grafana sidecar)
+grafanaDashboard:
+  enabled: true
+  label: grafana_dashboard
+  labelValue: "1"

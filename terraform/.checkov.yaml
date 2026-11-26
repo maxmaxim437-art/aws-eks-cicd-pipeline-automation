@@ -1,0 +1,31 @@
+# checkov configuration - used by the Terraform workflow (hard fail) and locally:
+#   checkov -d terraform --config-file terraform/.checkov.yaml
+#
+# Every skipped check is a deliberate, documented trade-off for a dev / study
+# environment (mostly cost). Everything else must pass.
+framework:
+  - terraform
+compact: true
+quiet: true
+skip-check:
+  # --- EKS ---
+  - CKV_AWS_39   # Public API endpoint: required by GitHub-hosted runners; narrow with endpoint_public_access_cidrs
+  - CKV_AWS_38   # Same as above (0.0.0.0/0 by default, configurable)
+  - CKV_AWS_37   # Only the audit log type is enabled (cost); others can be added in enabled_cluster_log_types
+  - CKV_AWS_339  # Checkov's list of supported versions lags behind EKS; 1.36 is in EKS standard support
+  - CKV2_AWS_64  # KMS key uses the default key policy (account root + IAM); no cross-account access needed
+  # --- Logs ---
+  - CKV_AWS_338  # 7-day log retention in dev (cost); 1 year in production
+  - CKV_AWS_158  # Log group encrypted with the default CloudWatch key (no extra KMS cost)
+  # --- Encryption with AWS-managed keys instead of KMS (cost) ---
+  - CKV_AWS_145  # State bucket: SSE-S3 (AES256)
+  - CKV_AWS_136  # ECR: AES256
+  # --- State bucket extras not needed for a single small bucket ---
+  - CKV_AWS_18   # Access logging
+  - CKV_AWS_144  # Cross-region replication
+  - CKV2_AWS_62  # Event notifications
+  # --- Network ---
+  - CKV2_AWS_11  # VPC flow logs (cost); enable in production
+  - CKV_AWS_394  # AZs are pinned by slice(names, 0, 2) and the subnet CIDRs
+  # --- IAM ---
+  - CKV_AWS_274  # terraform-apply role needs admin to create IAM/EKS/VPC; protected by OIDC + environment-only trust + required reviewers

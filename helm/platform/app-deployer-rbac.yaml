@@ -1,0 +1,33 @@
+# ------------------------------------------------------------
+# Extra Kubernetes RBAC for the GitHub Actions app-deploy role (Bonus 2)
+#
+# The EKS access policy (AmazonEKSAdminPolicy, namespace-scoped) covers the built-in
+# resources. ServiceMonitor and PrometheusRule are custom resources of the Prometheus
+# Operator, so they are granted here explicitly - still ONLY inside maxim-app.
+#
+# The Terraform access entry maps the role to the group "github-app-deployers".
+# Applied by scripts/install-platform.sh
+# ------------------------------------------------------------
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: monitoring-objects-editor
+  namespace: maxim-app
+rules:
+  - apiGroups: ["monitoring.coreos.com"]
+    resources: ["servicemonitors", "prometheusrules"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: github-app-deployers-monitoring
+  namespace: maxim-app
+subjects:
+  - kind: Group
+    name: github-app-deployers
+    apiGroup: rbac.authorization.k8s.io
+roleRef:
+  kind: Role
+  name: monitoring-objects-editor
+  apiGroup: rbac.authorization.k8s.io
