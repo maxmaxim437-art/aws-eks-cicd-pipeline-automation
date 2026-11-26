@@ -1,0 +1,24 @@
+# AWS Load Balancer Controller - chart eks/aws-load-balancer-controller 3.7.0
+# clusterName, region and vpcId are passed by scripts/install-platform.sh from Terraform outputs.
+
+replicaCount: 2
+
+serviceAccount:
+  create: true
+  # Must match the EKS Pod Identity association created by Terraform
+  name: aws-load-balancer-controller
+
+# Creates the "alb" IngressClass used by the app Ingress
+createIngressClassResource: true
+ingressClass: alb
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 64Mi
+  limits:
+    memory: 256Mi
+
+# Spread the 2 replicas over different nodes
+podDisruptionBudget:
+  maxUnavailable: 1

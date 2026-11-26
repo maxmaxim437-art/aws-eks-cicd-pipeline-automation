@@ -92,3 +92,30 @@ variable "node_max_size" {
   type    = number
   default = 3
 }
+
+# ------------------------------------------------------------
+# GitHub Actions (OIDC)
+# ------------------------------------------------------------
+variable "github_repository" {
+  description = "GitHub repository (owner/repo) allowed to deploy"
+  type        = string
+  default     = "maxmaxim437-art/aws-eks-cicd-pipeline-automation"
+}
+
+variable "github_branch" {
+  description = "Branch allowed to deploy"
+  type        = string
+  default     = "main"
+}
+
+variable "create_github_oidc_provider" {
+  description = "Set false if the GitHub OIDC provider already exists in this AWS account"
+  type        = bool
+  default     = true
+}
+
+variable "app_namespace" {
+  description = "Kubernetes namespace of the application"
+  type        = string
+  default     = "maxim-app"
+}

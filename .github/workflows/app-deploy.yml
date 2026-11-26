@@ -1,0 +1,236 @@
+# ------------------------------------------------------------
+# App CI/CD: test -> build & push to ECR -> deploy to EKS with Helm
+#
+# Auth: GitHub OIDC -> IAM role (no stored AWS keys).
+# Required repository VARIABLES (Settings > Secrets and variables > Actions > Variables):
+#   AWS_REGION, AWS_ROLE_ARN, ECR_REPOSITORY, EKS_CLUSTER_NAME
+#   (terraform output github_repository_variables)
+#
+# Third-party actions are pinned to a full commit SHA (supply-chain security).
+# ------------------------------------------------------------
+name: App - build & deploy
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "app/**"
+      - "helm/maxim-gonik-app/**"
+      - ".github/workflows/app-deploy.yml"
+  workflow_dispatch:
+
+# Least privilege by default; jobs that talk to AWS add id-token: write
+permissions:
+  contents: read
+
+# Never run two deployments at the same time; queue them instead
+concurrency:
+  group: app-deploy-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: ${{ vars.AWS_REGION }}
+  ECR_REPOSITORY: ${{ vars.ECR_REPOSITORY }}
+  EKS_CLUSTER_NAME: ${{ vars.EKS_CLUSTER_NAME }}
+  K8S_NAMESPACE: maxim-app
+  RELEASE_NAME: maxim-gonik-app
+  CHART_PATH: helm/maxim-gonik-app
+  HELM_VERSION: v3.19.0
+
+jobs:
+  # ==========================================================
+  # 1. Test - fail fast before spending time on a build
+  # ==========================================================
+  test:
+    name: Test
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Lint Dockerfile (hadolint)
+        uses: hadolint/hadolint-action@06be81baf89a55ffd0e24b8f04a4185738dd3387 # v3.5.0
+        with:
+          dockerfile: app/Dockerfile
+          failure-threshold: warning
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: app/requirements.txt
+
+      - name: Install dependencies
+        run: pip install -r app/requirements.txt
+
+      - name: App smoke test
+        working-directory: app
+        run: |
+          python - <<'EOF'
+          from app import app
+          c = app.test_client()
+          assert c.get("/health").status_code == 200, "/health failed"
+          r = c.get("/")
+          assert r.status_code == 200 and b"MAXIM GONIK" in r.data, "home page failed"
+          assert c.get("/metrics").status_code == 200, "/metrics failed"
+          print("app smoke test passed")
+          EOF
+
+      - name: Set up Helm
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: ${{ env.HELM_VERSION }}
+
+      - name: Lint Helm chart
+        run: |
+          helm lint "$CHART_PATH" --set image.tag=ci
+          helm template ci "$CHART_PATH" --set image.tag=ci > /dev/null
+
+  # ==========================================================
+  # 2. Build, scan and push the image to ECR
+  # ==========================================================
+  build-push:
+    name: Build & push
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write # request the OIDC token
+    outputs:
+      image_tag: ${{ steps.meta.outputs.tag }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Image tag = short commit SHA
+        id: meta
+        run: echo "tag=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+
+      - name: Configure AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          role-session-name: gh-app-build-${{ github.run_id }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Login to ECR
+        id: ecr
+        uses: aws-actions/amazon-ecr-login@7290e214a610b32bc0eef81748948b6d466a8783 # v2.2.0
+
+      - name: Check if this tag already exists (immutable tags)
+        id: exists
+        run: |
+          if aws ecr describe-images --repository-name "$ECR_REPOSITORY" \
+               --image-ids imageTag="${{ steps.meta.outputs.tag }}" >/dev/null 2>&1; then
+            echo "found=true" >> "$GITHUB_OUTPUT"
+            echo "Image tag already in ECR - skipping build (re-run of the same commit)"
+          else
+            echo "found=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Set up Docker Buildx
+        if: steps.exists.outputs.found == 'false'
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Build image
+        if: steps.exists.outputs.found == 'false'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: app
+          platforms: linux/amd64
+          load: true # keep it locally for the scan; push only if the scan passes
+          push: false
+          provenance: false
+          tags: ${{ steps.ecr.outputs.registry }}/${{ env.ECR_REPOSITORY }}:${{ steps.meta.outputs.tag }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Scan image (Trivy) - fail on CRITICAL
+        if: steps.exists.outputs.found == 'false'
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: image
+          image-ref: ${{ steps.ecr.outputs.registry }}/${{ env.ECR_REPOSITORY }}:${{ steps.meta.outputs.tag }}
+          severity: CRITICAL
+          ignore-unfixed: true
+          vuln-type: os,library
+          format: table
+          exit-code: "1"
+
+      - name: Push image to ECR
+        if: steps.exists.outputs.found == 'false'
+        run: docker push "${{ steps.ecr.outputs.registry }}/${ECR_REPOSITORY}:${{ steps.meta.outputs.tag }}"
+
+  # ==========================================================
+  # 3. Deploy to EKS with Helm + smoke test through the ALB
+  # ==========================================================
+  deploy:
+    name: Deploy to EKS
+    needs: build-push
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      IMAGE_TAG: ${{ needs.build-push.outputs.image_tag }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Configure AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          role-session-name: gh-app-deploy-${{ github.run_id }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Set up Helm
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: ${{ env.HELM_VERSION }}
+
+      - name: Connect kubectl to EKS
+        run: aws eks update-kubeconfig --region "$AWS_REGION" --name "$EKS_CLUSTER_NAME"
+
+      - name: Helm upgrade (auto-rollback on failure)
+        run: |
+          ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
+          IMAGE_REPO="${ACCOUNT_ID}.dkr.ecr.${AWS_REGION}.amazonaws.com/${ECR_REPOSITORY}"
+
+          helm upgrade --install "$RELEASE_NAME" "$CHART_PATH" \
+            --namespace "$K8S_NAMESPACE" \
+            --set image.repository="$IMAGE_REPO" \
+            --set image.tag="$IMAGE_TAG" \
+            --wait --atomic --timeout 10m
+
+          helm test "$RELEASE_NAME" -n "$K8S_NAMESPACE" --timeout 2m
+
+      - name: Smoke test through the ALB
+        run: |
+          echo "Waiting for the ALB hostname..."
+          for i in $(seq 1 30); do
+            HOST=$(kubectl get ingress "$RELEASE_NAME" -n "$K8S_NAMESPACE" \
+                   -o jsonpath='{.status.loadBalancer.ingress[0].hostname}')
+            [ -n "$HOST" ] && break
+            sleep 10
+          done
+          [ -n "$HOST" ] || { echo "ALB hostname not found"; exit 1; }
+          URL="http://$HOST"
+
+          echo "Waiting for $URL to serve version $IMAGE_TAG..."
+          for i in $(seq 1 30); do
+            if curl -fsS --max-time 5 "$URL/" | grep -q "version: $IMAGE_TAG"; then
+              echo "OK - $URL serves version $IMAGE_TAG"
+              echo "### Deployed :rocket:"                    >> "$GITHUB_STEP_SUMMARY"
+              echo "- **Public URL:** $URL"                   >> "$GITHUB_STEP_SUMMARY"
+              echo "- **Image tag:** \`$IMAGE_TAG\`"          >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "Smoke test failed: $URL does not serve version $IMAGE_TAG"
+          exit 1

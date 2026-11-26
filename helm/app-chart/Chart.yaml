@@ -1,0 +1,17 @@
+apiVersion: v2
+name: maxim-gonik-app
+description: Flask welcome app for the Maxim Gonik DevOps project, exposed through an AWS ALB
+type: application
+
+# Version of the chart itself (bump when templates change)
+version: 0.1.0
+
+# Default version of the application (CI overrides image.tag with the commit SHA)
+appVersion: "1.0.0"
+
+keywords:
+  - flask
+  - eks
+  - alb
+maintainers:
+  - name: Maxim Gonik

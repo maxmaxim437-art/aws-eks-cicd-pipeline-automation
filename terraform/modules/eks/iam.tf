@@ -87,7 +87,7 @@ resource "aws_iam_role" "lb_controller" {
   assume_role_policy = data.aws_iam_policy_document.pod_identity_assume.json
 }
 
-# Official policy from kubernetes-sigs/aws-load-balancer-controller v2.17.1
+# Official policy from kubernetes-sigs/aws-load-balancer-controller v3.7.0 (Helm chart 3.7.0)
 resource "aws_iam_policy" "lb_controller" {
   name   = "${var.cluster_name}-AWSLoadBalancerControllerIAMPolicy"
   policy = file("${path.module}/policies/aws-load-balancer-controller.json")

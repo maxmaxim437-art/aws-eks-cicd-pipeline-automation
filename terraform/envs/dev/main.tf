@@ -45,4 +45,31 @@ module "eks" {
   node_max_size       = var.node_max_size
 }
 
-# Next step will add here: ECR
+# ============================================================
+# ECR - container registry for the application image
+# ============================================================
+module "ecr" {
+  source = "../../modules/ecr"
+
+  repository_name = "${var.project_name}-app"
+
+  # dev only: lets "terraform destroy" remove the repo even with images inside
+  force_delete = true
+}
+
+# ============================================================
+# GitHub Actions -> AWS with OIDC (no stored AWS keys)
+# ============================================================
+module "github_oidc" {
+  source = "../../modules/github-oidc"
+
+  name                 = local.name
+  github_repository    = var.github_repository
+  github_branch        = var.github_branch
+  create_oidc_provider = var.create_github_oidc_provider
+
+  ecr_repository_arn = module.ecr.repository_arn
+  cluster_name       = module.eks.cluster_name
+  cluster_arn        = module.eks.cluster_arn
+  k8s_namespace      = var.app_namespace
+}

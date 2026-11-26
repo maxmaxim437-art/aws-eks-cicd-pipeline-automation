@@ -1,3 +1,4 @@
+# syntax=docker/dockerfile:1
 
 ############################
 # Stage 1: builder
@@ -16,7 +17,7 @@ ENV PATH="/opt/venv/bin:$PATH"
 
 # Copy only requirements first -> better layer caching
 COPY requirements.txt .
-RUN pip install --upgrade pip && pip install -r requirements.txt
+RUN pip install --no-cache-dir -r requirements.txt
 
 
 ############################

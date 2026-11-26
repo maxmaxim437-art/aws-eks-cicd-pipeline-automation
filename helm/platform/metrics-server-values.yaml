@@ -1,0 +1,11 @@
+# metrics-server - chart metrics-server/metrics-server 3.14.0
+# Provides CPU/memory usage of pods -> required by the HPA and "kubectl top"
+
+replicas: 1
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 100Mi
+  limits:
+    memory: 300Mi
