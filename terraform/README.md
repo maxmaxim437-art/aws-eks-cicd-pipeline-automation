@@ -189,3 +189,4 @@ terraform destroy
 Finally (optional) remove the state bucket: empty it including all versions,
 then `terraform destroy` in `terraform/bootstrap`.
 
+<!-- CI trigger test 2 -->
