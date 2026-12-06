@@ -7,6 +7,7 @@
 locals {
   github_oidc_host = "token.actions.githubusercontent.com"
   repo             = var.github_repository
+  sub_prefix       = var.github_oidc_sub_prefix # e.g. repo:owner@123/repo@456
 }
 
 data "tls_certificate" "github" {
@@ -60,8 +61,8 @@ data "aws_iam_policy_document" "plan_trust" {
       test     = "StringEquals"
       variable = "${local.github_oidc_host}:sub"
       values = [
-        "repo:${local.repo}:pull_request",
-        "repo:${local.repo}:ref:refs/heads/${var.github_branch}",
+        "${local.sub_prefix}:pull_request",
+        "${local.sub_prefix}:ref:refs/heads/${var.github_branch}",
       ]
     }
   }
@@ -107,7 +108,7 @@ data "aws_iam_policy_document" "apply_trust" {
     condition {
       test     = "StringEquals"
       variable = "${local.github_oidc_host}:sub"
-      values   = ["repo:${local.repo}:environment:${var.github_environment}"]
+      values   = ["${local.sub_prefix}:environment:${var.github_environment}"]
     }
   }
 }

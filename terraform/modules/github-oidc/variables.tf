@@ -13,6 +13,11 @@ variable "github_repository" {
   }
 }
 
+variable "github_oidc_sub_prefix" {
+  description = "Start of the OIDC 'sub' claim. This repo uses GitHub immutable subjects (owner@id/repo@id). Get it with: gh api repos/<owner>/<repo>/actions/oidc/customization/sub"
+  type        = string
+}
+
 variable "github_branch" {
   description = "Only workflows running on this branch may assume the role"
   type        = string

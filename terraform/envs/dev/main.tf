@@ -63,10 +63,11 @@ module "ecr" {
 module "github_oidc" {
   source = "../../modules/github-oidc"
 
-  name                 = local.name
-  github_repository    = var.github_repository
-  github_branch        = var.github_branch
-  create_oidc_provider = var.create_github_oidc_provider
+  name                   = local.name
+  github_repository      = var.github_repository
+  github_oidc_sub_prefix = var.github_oidc_sub_prefix
+  github_branch          = var.github_branch
+  create_oidc_provider   = var.create_github_oidc_provider
 
   ecr_repository_arn = module.ecr.repository_arn
   cluster_name       = module.eks.cluster_name

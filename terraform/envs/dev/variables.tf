@@ -102,6 +102,12 @@ variable "github_repository" {
   default     = "maxmaxim437-art/aws-eks-cicd-pipeline-automation"
 }
 
+variable "github_oidc_sub_prefix" {
+  description = "Start of the OIDC 'sub' claim. This repo uses GitHub immutable subjects (owner@id/repo@id). Get it with: gh api repos/<owner>/<repo>/actions/oidc/customization/sub"
+  type        = string
+  default     = "repo:maxmaxim437-art@294527282/aws-eks-cicd-pipeline-automation@1467056042"
+}
+
 variable "github_branch" {
   description = "Branch allowed to deploy"
   type        = string

@@ -53,7 +53,7 @@ data "aws_iam_policy_document" "trust" {
     condition {
       test     = "StringEquals"
       variable = "${local.github_oidc_host}:sub"
-      values   = ["repo:${var.github_repository}:ref:refs/heads/${var.github_branch}"]
+      values   = ["${var.github_oidc_sub_prefix}:ref:refs/heads/${var.github_branch}"]
     }
   }
 }
