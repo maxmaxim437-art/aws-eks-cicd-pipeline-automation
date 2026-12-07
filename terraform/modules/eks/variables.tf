@@ -27,7 +27,7 @@ variable "admin_principal_arns" {
 variable "log_retention_days" {
   description = "Retention of the control plane logs in CloudWatch"
   type        = number
-  default     = 7
+  default     = 14
 }
 
 # ---------------- Node group ----------------
