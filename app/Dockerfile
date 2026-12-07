@@ -52,8 +52,9 @@ USER 10001
 EXPOSE 5000
 
 # Container-level health check (Kubernetes will use its own probes on /health)
+# JSON (exec) form: no shell needed, signals handled correctly (hadolint DL3025)
 HEALTHCHECK --interval=30s --timeout=3s --start-period=10s --retries=3 \
-  CMD python -c "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:5000/health').status==200 else 1)"
+  CMD ["python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:5000/health').status==200 else 1)"]
 
 # Production WSGI server instead of Flask's dev server.
 # 1 worker + threads keeps Prometheus metrics in a single process.
