@@ -7,6 +7,8 @@ the application and the infrastructure are delivered automatically by GitHub Act
 
 > Author: **Maxim Gonik**
 
+![The application running on EKS behind an AWS ALB](docs/screenshots/07-app-in-browser.png)
+
 | Requirement | Status | Where |
 |---|---|---|
 | Terraform: S3 state, VPC (public + private), EKS, node group, ECR, IAM, outputs | ✅ | [`terraform/`](terraform/README.md) |
@@ -30,9 +32,10 @@ the application and the infrastructure are delivered automatically by GitHub Act
 8. [Cost](#cost)
 9. [Design decisions](#design-decisions)
 10. [Bonus 2 – Monitoring](#bonus-2--monitoring)
-11. [Screenshots](#screenshots)
+11. [Testing & evidence](#testing--evidence)
 12. [Cleanup](#cleanup)
 13. [Troubleshooting](#troubleshooting)
+14. [Real problems solved during the run](#real-problems-solved-during-the-run)
 
 ---
 
@@ -245,7 +248,8 @@ test ──────────────► build-push ──────
 
 ```
 Pull request:  fmt → validate → tflint → checkov → plan → 💬 plan as PR comment
-Push to main:  checks → plan → ⏸ manual approval → apply (reviewed plan) → platform add-ons
+Push to main:  checks → plan → ⏸ manual approval → apply (reviewed plan) → ⏸ platform add-ons
+               (platform add-ons also run when the plan has no changes)
 Manual:        plan | apply | destroy (approval + type "destroy")
 ```
 
@@ -256,6 +260,10 @@ Manual:        plan | apply | destroy (approval + type "destroy")
 | `github-terraform-plan` | PRs and `main` of this repo | Read-only + state bucket |
 | `github-terraform-apply` | Only jobs in environment `dev` (human approval) | Admin |
 | `github-actions-app-deploy` | `main` of this repo | Push to one ECR repo, describe one cluster, Kubernetes admin **only in namespace `maxim-app`** |
+
+The trust policies match GitHub's **immutable OIDC subject**
+(`repo:owner@<owner-id>/repo@<repo-id>:...`), so a deleted-and-recreated repository with the
+same name can never assume these roles (variable `github_oidc_sub_prefix`).
 
 All third-party actions are pinned to a full commit SHA, and both workflows use
 `concurrency` so two runs never collide.
@@ -358,21 +366,146 @@ alert receiver (alerts are visible in Alertmanager; Slack/e-mail can be added in
 
 ---
 
-## Screenshots
+## Testing & evidence
 
-> To be added after the end-to-end test run (`docs/screenshots/`).
+End-to-end run on a real AWS account (us-east-1). Every test below was executed and
+captured; all screenshots are in [`docs/screenshots/`](docs/screenshots/).
 
-| # | What |
-|---|---|
-| 1 | The application in the browser via the ALB URL |
-| 2 | App workflow – successful run (test → build-push → deploy) |
-| 3 | Terraform workflow – plan comment on a pull request |
-| 4 | Terraform workflow – waiting for approval / apply |
-| 5 | ECR repository with SHA-tagged images and scan results |
-| 6 | `kubectl get nodes,pods,svc,ingress,hpa -A` |
-| 7 | Grafana – RED dashboard (Bonus 2) |
-| 8 | Prometheus – targets page showing the app as `UP` |
-| 9 | Prometheus – alert rules (`AppDown`, `HighErrorRate`, `HighLatency`) |
+### Summary
+
+| # | Test | Result |
+|---|---|---|
+| 1 | Bootstrap: state bucket, OIDC provider, Terraform CI roles | ✅ 13 resources created |
+| 2 | Pull request → Terraform plan posted as a PR comment, apply skipped | ✅ |
+| 3 | Infra pipeline: plan → manual approval → apply → platform add-ons | ✅ 46 resources, ~20 min |
+| 4 | `kubectl` access from a laptop (Access Entry), nodes in private subnets | ✅ 2 nodes `Ready`, 1 per AZ |
+| 5 | App pipeline: test → build & scan → push → Helm deploy → smoke test via ALB | ✅ |
+| 6 | App reachable from the internet through the ALB | ✅ |
+| 7 | Image in ECR, tagged with the commit SHA | ✅ 49.6 MB (multi-stage) |
+| 8 | Continuous deployment: a code change goes live with zero downtime | ✅ new version + new pods |
+| 9 | Monitoring: RED dashboard, Prometheus targets, alert rules | ✅ |
+| 10 | Alerting: scale the app to 0 → `AppDown` goes `PENDING` → `FIRING` | ✅ |
+| 11 | Autoscaling: load test → HPA scales 2 → 3 → 4 pods | ✅ |
+| 12 | Destroy through the pipeline (app + ALB first, then Terraform) | ✅ |
+
+---
+
+### 1. Bootstrap
+Run once from a laptop: state bucket, GitHub OIDC provider and the two Terraform CI roles.
+The output values are exactly the GitHub repository variables.
+
+![bootstrap](docs/screenshots/01-bootstrap-apply.png)
+
+### 2. Terraform plan on a pull request
+A change to `terraform/` opened as a PR. The read-only role runs `plan` and the workflow
+comments the result (`0 to add, 1 to change, 0 to destroy`). `Apply`, `Platform add-ons`
+and `Destroy` are **skipped** – a pull request can never change AWS.
+
+![plan comment](docs/screenshots/02-tf-plan-pr-comment.png)
+
+### 3. Infrastructure pipeline with manual approval
+`apply` waits for a required reviewer on the GitHub Environment `dev`; only that job can
+assume the admin role.
+
+![waiting for approval](docs/screenshots/03-tf-waiting-approval.png)
+
+After approval: apply of the reviewed plan file, then the platform add-ons
+(metrics-server, AWS Load Balancer Controller, app namespace, kube-prometheus-stack).
+
+![pipeline success](docs/screenshots/04-tf-pipeline-success.png)
+
+### 4. Cluster access from a laptop
+Thanks to the EKS Access Entry for the IAM user. Both nodes are in the **private**
+subnets – `10.0.1.x` (AZ a) and `10.0.2.x` (AZ b). All system and monitoring pods `Running`.
+
+![kubectl nodes and pods](docs/screenshots/05-kubectl-nodes-pods.png)
+
+### 5. Application pipeline
+Triggered by a push to `app/**` (or manually with `gh workflow run app-deploy.yml`).
+The run summary prints the public URL and the image tag (= short commit SHA).
+
+![app pipeline](docs/screenshots/06-app-workflow-success.png)
+
+The same run followed from the terminal with `gh run watch`:
+
+![gh run watch](docs/screenshots/06b-app-workflow-cli.png)
+
+### 6. The application on the internet
+Version, environment and the name of the pod that answered are shown on the page –
+refreshing alternates between the pods (ALB load balancing).
+
+![app in browser](docs/screenshots/07-app-in-browser.png)
+
+### 7. Image in ECR
+Immutable tag = commit SHA, scan on push, 49.6 MB thanks to the multi-stage build.
+`Last pulled` is about a minute after the push – the nodes pulling it.
+
+![ECR](docs/screenshots/08-ecr-images.png)
+
+### 8. Kubernetes resources
+`Deployment 2/2`, `Service` of type `ClusterIP` (no external IP), `Ingress` with the ALB
+address, `HPA` reading CPU from metrics-server.
+
+![kubectl resources](docs/screenshots/09-kubectl-resources.png)
+
+### 9. Continuous deployment
+Changing one line in the template and pushing to `main` deployed a new version
+automatically. The version **and** the pod name changed (new ReplicaSet) – rolling update,
+no downtime.
+
+![new version](docs/screenshots/10-new-version-deployed.png)
+
+### 10. Grafana – RED dashboard
+Request rate, 5xx error rate, latency p95, running version, pods, HPA replicas, restarts,
+exceptions, CPU and memory per pod. The CPU graph shows three generations of pods – three
+deployments.
+
+![grafana](docs/screenshots/11-grafana-dashboard.png)
+
+### 11. Prometheus scrapes the app
+The `ServiceMonitor` from the Helm chart: `2/2 up`, one endpoint per pod (real VPC IPs).
+
+![targets](docs/screenshots/12-prometheus-targets.png)
+
+The three alert rules from the chart's `PrometheusRule`, all `INACTIVE`:
+
+![alert rules](docs/screenshots/13-prometheus-alerts.png)
+
+### 12. Alerting test – `AppDown`
+The app was scaled to zero pods…
+
+![scale to zero](docs/screenshots/13a-scale-to-zero.png)
+
+…`AppDown` became `PENDING` (the `for: 2m` window prevents false alarms)…
+
+![pending](docs/screenshots/13b-alert-pending.png)
+
+…and then `FIRING`. Scaling back to 2 pods resolved it.
+
+![firing](docs/screenshots/13c-alert-firing.png)
+
+### 13. Autoscaling test – HPA
+50 parallel clients against the ALB:
+
+![load generator](docs/screenshots/15a-load-generator.png)
+
+CPU rose above the 70 % target (of the requests) and the HPA scaled from 2 to 3 and then
+to the maximum of 4 pods. `maxReplicas` caps the cost.
+
+![HPA scale up](docs/screenshots/15-hpa-scale-up.png)
+
+### 14. Destroy through the pipeline
+Manual run with `action = destroy`, the confirmation text and an approval
+(`gh workflow run terraform.yml -f action=destroy -f confirm_destroy=destroy`).
+Without the exact confirmation text the job is skipped – nothing is deleted.
+
+![destroy waiting for approval](docs/screenshots/14a-destroy-waiting-approval.png)
+
+The workflow uninstalls the app first (so the controller deletes the ALB), then runs
+`terraform destroy` – about 14 minutes. The bootstrap stack (state bucket, OIDC provider,
+CI roles) stays, so the whole platform can be recreated with one approved run.
+
+![destroy](docs/screenshots/14-tf-destroy.png)
 
 ---
 
@@ -408,3 +541,20 @@ Finally (optional) empty the state bucket, including all versions, and run
 | `ServiceMonitor` not created | kube-prometheus-stack must be installed **before** the app deploy (CRDs) – re-run the app workflow |
 | Push fails: `tag already exists` | ECR tags are immutable – the workflow skips existing tags automatically |
 | `terraform destroy` hangs on the VPC | The ALB still exists – uninstall the Helm release first |
+
+---
+
+## Real problems solved during the run
+
+| Problem | Cause | Fix |
+|---|---|---|
+| `Not authorized to perform sts:AssumeRoleWithWebIdentity` | The repository uses GitHub's **immutable OIDC subject** (`owner@id/repo@id`), the trust policy expected the old `owner/repo` form | Read the real format with `gh api repos/<owner>/<repo>/actions/oidc/customization/sub`; trust policies now use `github_oidc_sub_prefix` |
+| `Input required and not supplied: aws-region` | Variables were created as **environment** variables – jobs outside the environment (`plan`) cannot see them | Moved them to **repository** variables (`gh variable set`) |
+| `apply` used a wrong bucket name | Old example values left in the environment `dev` **override** repository variables | Deleted the environment variables (`gh variable delete --env dev`); the environment keeps only the reviewers |
+| `install-platform.sh: Permission denied` | The execute bit was lost when the files were extracted on Windows | Run with `bash`, `git update-index --chmod=+x`; add-ons moved to their own job so they also run when the plan has no changes |
+| hadolint `DL3025` failed the app pipeline | `HEALTHCHECK CMD` in shell form (older hadolint in the action) | Exec/JSON form for `HEALTHCHECK` |
+| Grafana showed `1` as the running version | `app_info` is always 1; the version is a **label** | Stat panel shows the series name (`{{version}}`) |
+| Approval a day later would have failed | The reviewed plan artifact is kept for 1 day only (it can contain secrets) | Cancelled and re-ran; approve soon after the plan |
+
+![OIDC failure](docs/screenshots/troubleshooting/oidc-assume-role-denied.png)
+
