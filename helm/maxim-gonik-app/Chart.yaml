@@ -4,7 +4,7 @@ description: Flask welcome app for the Maxim Gonik DevOps project, exposed throu
 type: application
 
 # Version of the chart itself (bump when templates change)
-version: 0.2.0
+version: 0.2.1
 
 # Default version of the application (CI overrides image.tag with the commit SHA)
 appVersion: "1.0.0"
